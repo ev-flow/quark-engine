@@ -1,3 +1,15 @@
+quark-engine (26.12.1-0kali1) kali-dev; urgency=medium
+
+  * Document Enhancement
+
+    - Add Quark malware analysis reports for CapraRAT, FurBall, Escobar, and WyrmSpy. (#988, #991, #993, and #994)
+
+  * CI Improvement
+
+    - Publish the Docker image to ghcr.io with packages write permission. (#995)
+
+ --  Shaun Dang <pulorsok@gmail.com>  Wed, 02 Dec 2026 15:28:41 +0800
+
 quark-engine (26.11.1-0kali1) kali-dev; urgency=medium
 
   * Document Enhancement
