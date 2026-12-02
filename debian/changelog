@@ -3,7 +3,6 @@ quark-engine (26.12.1-0kali1) kali-dev; urgency=medium
   * Document Enhancement
 
     - Add Quark malware analysis reports for CapraRAT, FurBall, Escobar, and WyrmSpy. (#988, #991, #993, and #994)
-    - Add images and new malware entries to README. (#992)
 
   * CI Improvement
 
