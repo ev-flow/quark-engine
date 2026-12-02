@@ -17,33 +17,36 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v3
-        with:
-          node-version: '22' 
-          
-      - name: Install Codex CLI
-        run: |
-          sudo npm install -g @openai/codex@0.110.0
-
       - name: Collect changelog from PR
-        env:
-          CODEX_API_KEY: ${{ secrets.OPENAI_KEY }}
-          CODEX_QUIET_MODE: 1
-          GH_TOKEN: ${{ github.token }}
         run: |
-          sed '/--/q' debian/changelog | sed '1, 2d' | head -n -2 > changelog.txt
-          codex exec --full-auto \
-            """
-              Remove the '*' and indent in changelog.txt.
-            """
+          # Take the top section of debian/changelog: skip its header line, stop
+          # at its " -- maintainer" line, turn "  * Tag" into "Tag" and
+          # "    - item" into "- item", and trim blank lines at both ends.
+          awk '
+            NR == 1 { next }
+            /^ -- / { exit }
+            {
+              sub(/^[[:space:]]*\*[[:space:]]*/, "")
+              sub(/^[[:space:]]+/, "")
+              lines[++n] = $0
+            }
+            END {
+              start = 1; while (start <= n && lines[start] == "") start++
+              end = n;   while (end >= start && lines[end] == "") end--
+              for (i = start; i <= end; i++) print lines[i]
+            }
+          ' debian/changelog > changelog.txt
+
+          echo "Release notes:"
+          cat changelog.txt
 
       - name: Create Release Draft
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          versionNum=$(echo ${{ github.event.pull_request.title }} | awk '{print $NF}')
+          versionNum=$(echo "$PR_TITLE" | awk '{print $NF}')
           gh release create "$versionNum" \
             --draft \
             --title "$versionNum" \
-            --notes "$(cat changelog.txt)"
+            --notes-file changelog.txt
