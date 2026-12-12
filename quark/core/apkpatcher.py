@@ -18,6 +18,9 @@ EOCD_SIGNATURE = b"PK\x05\x06"
 CDH_SIGNATURE = b"PK\x01\x02"
 LFH_SIGNATURE = b"PK\x03\x04"
 
+# Bit 0 of the general purpose bit flag marks an entry as encrypted.
+ENCRYPTION_FLAG = 0x0001
+
 # A set of all compression methods defined in the ZIP file format spec.
 # See https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT for details.
 VALID_COMPRESSION_METHODS = set(range(0, 21)) | set(range(93, 100))
@@ -61,10 +64,15 @@ class ApkPatcher:
             compression_patched = ApkPatcher._patch_invalid_compression_method(
                 raw_data, cdh_count, cdh_start_offset
             )
+            encryption_patched = ApkPatcher._patch_encryption_flag(
+                raw_data, cdh_count, cdh_start_offset
+            )
             manifest_patched = ApkPatcher._patch_manifest_signature(
                 raw_data, cdh_count, cdh_start_offset
             )
-            return compression_patched or manifest_patched
+            return (
+                compression_patched or encryption_patched or manifest_patched
+            )
 
         except BaseException as e:
             log.exception(e)
@@ -211,6 +219,73 @@ class ApkPatcher:
             )
 
         return isPatched
+
+    @staticmethod
+    def _patch_encryption_flag(
+        raw_data: mmap.mmap, cdh_count: int, cdh_start_offset: int
+    ) -> bool:
+        """
+        Finds and clears the encryption flags of all entries.
+
+        Android ignores the encryption flag (bit 0 of the general purpose bit
+        flag) and reads the entries as plain data. Malware sets the flag on
+        plain entries to make ZIP libraries ask for a password. This function
+        clears the flag in both the Central Directory Header (CDH) and the
+        corresponding Local File Header (LFH).
+
+        :param raw_data: A memory-mapped file object of the APK.
+        :param cdh_count: The total number of CDH entries.
+        :param cdh_start_offset: The starting offset of the first CDH entry.
+        :return: True if any encryption flag was cleared, False otherwise.
+        """
+        is_patched = False
+
+        for current_offset, is_valid_signature in ApkPatcher._iter_cdh(
+            raw_data, cdh_count, cdh_start_offset
+        ):
+            if not is_valid_signature:
+                log.warning(
+                    f"Found invalid CDH signature at offset {current_offset}."
+                    " Try parsing it anyway."
+                )
+
+            cdh_flag_offset = current_offset + 8
+            (cdh_flag,) = struct.unpack_from("<H", raw_data, cdh_flag_offset)
+            if cdh_flag & ENCRYPTION_FLAG:
+                struct.pack_into(
+                    "<H",
+                    raw_data,
+                    cdh_flag_offset,
+                    cdh_flag & ~ENCRYPTION_FLAG,
+                )
+                is_patched = True
+
+            lfh_offset_offset = current_offset + 42
+            (lfh_offset,) = struct.unpack_from(
+                "<I", raw_data, lfh_offset_offset
+            )
+
+            actual_lfh_signature = raw_data[
+                lfh_offset : lfh_offset + len(LFH_SIGNATURE)
+            ]
+            if not actual_lfh_signature == LFH_SIGNATURE:
+                log.warning(
+                    f"Found invalid LFH signature at offset {lfh_offset}."
+                    " Try patching it anyway."
+                )
+
+            lfh_flag_offset = lfh_offset + 6
+            (lfh_flag,) = struct.unpack_from("<H", raw_data, lfh_flag_offset)
+            if lfh_flag & ENCRYPTION_FLAG:
+                struct.pack_into(
+                    "<H",
+                    raw_data,
+                    lfh_flag_offset,
+                    lfh_flag & ~ENCRYPTION_FLAG,
+                )
+                is_patched = True
+
+        return is_patched
 
     @staticmethod
     def _patch_manifest_signature(

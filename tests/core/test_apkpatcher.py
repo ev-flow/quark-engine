@@ -1,9 +1,12 @@
 import mmap
+import struct
 import zipfile
 
 import pytest
 
 from quark.core.apkpatcher import (
+    CDH_SIGNATURE,
+    LFH_SIGNATURE,
     VALID_COMPRESSION_METHODS,
     ApkPatcher,
     SeekableMMap,
@@ -18,7 +21,49 @@ def apkContent(SAMPLE_PATH_3d52b):
         yield mm
 
 
+@pytest.fixture()
+def apkContentWithEncryptionFlag(tmp_path):
+    """
+    Build an APK whose AndroidManifest.xml is plain but has the encryption
+    flag set in both the Central Directory Header and Local File Header.
+    """
+    apkPath = tmp_path / "fakeEncryption.apk"
+    with zipfile.ZipFile(apkPath, "w") as zf:
+        zf.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00\x08\x00\x00\x00")
+        zf.writestr("classes.dex", b"dex\n035\x00")
+
+    content = bytearray(apkPath.read_bytes())
+
+    lfhOffset = content.find(LFH_SIGNATURE)
+    struct.pack_into("<H", content, lfhOffset + 6, 0x0001)
+    cdhOffset = content.find(CDH_SIGNATURE)
+    struct.pack_into("<H", content, cdhOffset + 8, 0x0001)
+
+    apkPath.write_bytes(content)
+
+    with open(apkPath, "rb") as fp, SeekableMMap(
+        fp.fileno(), 0, access=mmap.ACCESS_COPY
+    ) as mm:
+        yield mm
+
+
 class TestApkPatcher:
+    def test_patch_with_encryption_flag(
+        self, apkContentWithEncryptionFlag: SeekableMMap
+    ):
+        with zipfile.ZipFile(apkContentWithEncryptionFlag, "r") as zf:
+            with pytest.raises(RuntimeError, match="encrypted"):
+                zf.read("AndroidManifest.xml")
+
+        assert ApkPatcher.patch(apkContentWithEncryptionFlag) is True
+
+        with zipfile.ZipFile(apkContentWithEncryptionFlag, "r") as zf:
+            assert all(info.flag_bits & 0x0001 == 0 for info in zf.infolist())
+            assert (
+                zf.read("AndroidManifest.xml")
+                == b"\x03\x00\x08\x00\x08\x00\x00\x00"
+            )
+
     def test_patch(self, apkContent: SeekableMMap):
         """
         Tests that ApkPatcher.patch correctly fixes invalid compression methods,
