@@ -8,6 +8,7 @@ import hashlib
 import io
 import logging
 import re
+import struct
 import sys
 import zipfile
 import zlib
@@ -15,19 +16,30 @@ from collections import defaultdict
 from os import PathLike
 from typing import Dict, List, Optional, Set, Union
 
-from androguard.core.analysis.analysis import MethodAnalysis
+from androguard.core.analysis.analysis import Analysis, MethodAnalysis
+from androguard.core.apk import APK
 from androguard.core.dex.dex_types import Operand
+from androguard.decompiler.decompiler import DecompilerDAD
 from androguard.misc import AnalyzeAPK, get_default_session
-from androguard.core.dex import Instruction45cc, Instruction4rcc, get_kind, Kind
+from androguard.core.dex import (
+    DEX,
+    Instruction45cc,
+    Instruction4rcc,
+    get_kind,
+    Kind,
+)
 from loguru import logger as _androguard_logger
 
 from quark.core.interface.baseapkinfo import BaseApkinfo
 from quark.core.struct.bytecodeobject import BytecodeObject
 from quark.core.struct.methodobject import MethodObject
 from quark.evaluator.pyeval import PyEval
+from quark.utils.pprint import print_warning
 
 
 _androguard_logger.disable("androguard")
+
+DEX_HEADER_SIZE = 0x70
 
 
 class AndroguardImp(BaseApkinfo):
@@ -43,7 +55,7 @@ class AndroguardImp(BaseApkinfo):
             logging.getLogger("androguard.apk").disabled = True
             try:
                 # return the APK, list of DalvikVMFormat, and Analysis objects
-                self.apk, self.dalvikvmformat, self.analysis = AnalyzeAPK(self.data, raw=True)
+                self.apk, self.dalvikvmformat, self.analysis = self._analyze_apk(self.data)
             except Exception as e:
                 # Check if the exception looks like a checksum error
                 if self._looks_like_checksum_error(e):
@@ -91,7 +103,9 @@ class AndroguardImp(BaseApkinfo):
         elif self.ret_type == "DEX":
             try:
                 # return the sha256hash, DalvikVMFormat, and Analysis objects
-                _, _, self.analysis = get_default_session().addDEX(self.apk_filename, self.data)
+                _, _, self.analysis = get_default_session().addDEX(
+                    self.apk_filename, self._strip_dex_trailing_data(self.data)
+                )
             except Exception as e:
                 # Check if the exception looks like a checksum error
                 if self._looks_like_checksum_error(e):
@@ -137,6 +151,63 @@ class AndroguardImp(BaseApkinfo):
                     raise e
         else:
             raise ValueError("Unsupported File type.")
+
+    def _analyze_apk(self, apk_bytes):
+        """Analyze the APK like androguard.misc.AnalyzeAPK.
+
+        Unlike AnalyzeAPK, this method ignores the data appended to the DEX
+        files. See _strip_dex_trailing_data for details.
+
+        :param apk_bytes: the content of the APK
+        :return: the APK, list of DEX, and Analysis objects
+        """
+        apk = APK(apk_bytes, raw=True)
+        dalvikvmformat = []
+        analysis = Analysis()
+
+        for dex_bytes in apk.get_all_dex():
+            dex = DEX(
+                self._strip_dex_trailing_data(dex_bytes),
+                using_api=apk.get_target_sdk_version(),
+            )
+            analysis.add(dex)
+            dalvikvmformat.append(dex)
+            dex.set_decompiler(DecompilerDAD(dex, analysis))
+
+        analysis.create_xref()
+
+        return apk, dalvikvmformat, analysis
+
+    @staticmethod
+    def _strip_dex_trailing_data(dex):
+        """Remove the data appended to a DEX file.
+
+        Packers can append a payload to a DEX file. The header of the DEX
+        file is still valid, but Androguard calculates the checksum from the
+        whole file and rejects it. This method keeps only the bytes that the
+        header declares if the checksum matches them.
+
+        :param dex: the content of the DEX file
+        :return: the DEX file without the appended data, or the given content
+         if there is nothing to remove
+        """
+        if len(dex) < DEX_HEADER_SIZE or dex[:4] != b"dex\n":
+            return dex
+
+        (checksum,) = struct.unpack_from("<I", dex, 0x08)
+        (file_size,) = struct.unpack_from("<I", dex, 0x20)
+
+        if not DEX_HEADER_SIZE <= file_size < len(dex):
+            return dex
+
+        if zlib.adler32(dex[0x0C:file_size]) != checksum:
+            return dex
+
+        print_warning(
+            f"Ignored {len(dex) - file_size} bytes of data"
+            " appended to a DEX file."
+        )
+        return bytes(dex[:file_size])
 
     def _repack_apk_with_fixed_dex_headers_from_bytes(self, apk_bytes: bytes) -> Optional[bytes]:
         """Repack the APK with fixed DEX headers from bytes.
@@ -504,13 +575,14 @@ class AndroguardImp(BaseApkinfo):
 
         # SHA-1 Signature (20 bytes)
         sha1 = hashlib.sha1(dex[0x20:]).digest()
-        # Adler32 Checksum (4 bytes) little-endian
-        ad = zlib.adler32(dex[0x0C:]) & 0xFFFFFFFF
 
         # Update the header
         out = bytearray(dex)
         # Update the SHA-1 Signature
         out[0x0C:0x20] = sha1
+        # Adler32 Checksum (4 bytes) little-endian. The checksum covers the
+        # SHA-1 signature, so calculate it after updating the signature.
+        ad = zlib.adler32(out[0x0C:]) & 0xFFFFFFFF
         # Update the Adler32 Checksum
         out[0x08:0x0C] = ad.to_bytes(4, "little")
 

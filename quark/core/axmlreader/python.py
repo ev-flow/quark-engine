@@ -10,6 +10,8 @@ from xml.etree.ElementTree import Element as XMLElement  # nosec B405
 import struct
 
 from quark.core.axmlreader import (
+    ANDROID_ATTRIBUTE_NAMES,
+    ANDROID_NAMESPACE,
     RES_STRING_POOL_TYPE,
     RES_XML_CDATA_TYPE,
     RES_XML_END_ELEMENT_TYPE,
@@ -42,6 +44,7 @@ class PythonImp(AxmlReader):
 
         self._ptr = 0
         self._cache = {}
+        self._resourceIds = []
 
         # File Header
         ResChunkHeaderFormat = "h h i"
@@ -127,6 +130,14 @@ class PythonImp(AxmlReader):
                     f"Map size should be {mapSize} bytes rather"
                     f" than {self._axml_size - self._ptr} bytes."
                 )
+
+            # Keep the resource IDs to recover the attribute names removed
+            # by obfuscators.
+            if mapSize >= 8:
+                resourceIds = self.__readStructWithFormat(
+                    f"<{(mapSize - 8) // 4}I", self._ptr + 8
+                )
+                self._resourceIds = resourceIds or []
 
             self._ptr += mapSize
             if self._ptr >= self._axml_size:
@@ -239,29 +250,55 @@ class PythonImp(AxmlReader):
 
         if encodingMethod == "utf-16":
             numBytesReadPerLoop = 2
-            dataFormat = "<h"
+            codec = "utf-16-le"
         elif encodingMethod == "utf-8":
             numBytesReadPerLoop = 1
-            dataFormat = "b"
+            codec = "utf-8"
         else:
             return None
 
         self._file.seek(position)
-        result = []
+        result = bytearray()
         while True:
             byteData = self._file.read(numBytesReadPerLoop)
 
             if len(byteData) < numBytesReadPerLoop:
                 break
 
-            charCode = struct.unpack(dataFormat, byteData)[0]
-
-            if charCode == 0:
+            if not any(byteData):
                 break
 
-            result.append(chr(charCode))
+            result += byteData
 
-        return "".join(result)
+        # Decode the whole string at once, so multi-byte characters are
+        # handled correctly. Replace malformed data instead of raising
+        # errors because obfuscated manifests may contain invalid strings.
+        return result.decode(codec, errors="replace")
+
+    def __skipStringLength(self, position: int, encodingMethod: str) -> int:
+        """
+        Get the position of the string data that follows the length fields.
+
+        A UTF-8 string starts with two lengths (in characters and in bytes).
+        Each length takes 1 byte, or 2 bytes if the high bit is set.
+        A UTF-16 string starts with one length. It takes 2 bytes, or 4 bytes
+        if the high bit is set.
+
+        :param position: the position of the length fields
+        :param encodingMethod: either "utf-8" or "utf-16"
+        :return: the position of the string data
+        """
+        if encodingMethod == "utf-8":
+            for _ in range(2):
+                self._file.seek(position)
+                length = self._file.read(1)
+                position += 2 if length and length[0] & 0x80 else 1
+        else:
+            self._file.seek(position)
+            length = self._file.read(2)
+            position += 4 if len(length) == 2 and length[1] & 0x80 else 2
+
+        return position
 
     @functools.lru_cache
     def get_string(self, index) -> str | None:
@@ -283,9 +320,11 @@ class PythonImp(AxmlReader):
             "i", self._stringPoolIndexPosition + index * 4
         )[0]
 
-        return self.__readAsStringUntilNull(
-            self._stringPoolDataPosition + stringPoolIndex + 2, encodingMethod
+        stringPosition = self.__skipStringLength(
+            self._stringPoolDataPosition + stringPoolIndex, encodingMethod
         )
+
+        return self.__readAsStringUntilNull(stringPosition, encodingMethod)
 
     def get_attributes(self, chunk: ResChunkHeader) -> list[ResValue] | None:
         """
@@ -327,6 +366,19 @@ class PythonImp(AxmlReader):
 
         return attributes
 
+    def _get_attribute_name_from_resource_map(self, index: int) -> str | None:
+        """
+        Inherited from AxmlReader.
+        Get the name of an attribute from its resource ID.
+
+        :param index: the index of the attribute name in the string pool
+        :return: the name of the attribute, None if it is unknown
+        """
+        if index < 0 or index >= len(self._resourceIds):
+            return None
+
+        return ANDROID_ATTRIBUTE_NAMES.get(self._resourceIds[index])
+
     def __convertTagToXmlElement(self, chunk: ResChunkHeader) -> XMLElement:
         """Convert a resource chunk in the Android XML binary into an
          XMLElement instance.
@@ -340,6 +392,16 @@ class PythonImp(AxmlReader):
         for rawAttribute in self.get_attributes(chunk):
             attrNamespace = self.get_string(rawAttribute.namespace)
             attrName = self.get_string(rawAttribute.name)
+
+            if not attrName:
+                # Obfuscators can remove the name and the namespace of an
+                # attribute. Recover them from the resource ID.
+                resourceName = self._get_attribute_name_from_resource_map(
+                    rawAttribute.name
+                )
+                if resourceName:
+                    attrName = resourceName
+                    attrNamespace = attrNamespace or ANDROID_NAMESPACE
 
             dataType = rawAttribute.type
             rawData = rawAttribute.data

@@ -40,6 +40,81 @@ RES_TABLE_LIBRARY_TYPE = 0x0203
 RES_TABLE_OVERLAYABLE_TYPE = 0x0204
 RES_TABLE_OVERLAYABLE_POLICY_TYPE = 0x0205
 
+ANDROID_NAMESPACE = "http://schemas.android.com/apk/res/android"
+
+# Resource IDs of the attributes commonly used in AndroidManifest.xml.
+# Android finds an attribute by its resource ID rather than its name, so
+# obfuscators can remove the names from the string pool. Please reference to
+# https://android.googlesource.com/platform/frameworks/base/+/master/core/res/res/values/public-final.xml
+ANDROID_ATTRIBUTE_NAMES = {
+    0x01010000: "theme",
+    0x01010001: "label",
+    0x01010002: "icon",
+    0x01010003: "name",
+    0x01010004: "manageSpaceActivity",
+    0x01010005: "allowClearUserData",
+    0x01010006: "permission",
+    0x01010007: "readPermission",
+    0x01010008: "writePermission",
+    0x01010009: "protectionLevel",
+    0x0101000A: "permissionGroup",
+    0x0101000B: "sharedUserId",
+    0x0101000C: "hasCode",
+    0x0101000D: "persistent",
+    0x0101000E: "enabled",
+    0x0101000F: "debuggable",
+    0x01010010: "exported",
+    0x01010011: "process",
+    0x01010012: "taskAffinity",
+    0x01010013: "multiprocess",
+    0x01010014: "finishOnTaskLaunch",
+    0x01010015: "clearTaskOnLaunch",
+    0x01010016: "stateNotNeeded",
+    0x01010017: "excludeFromRecents",
+    0x01010018: "authorities",
+    0x01010019: "syncable",
+    0x0101001A: "initOrder",
+    0x0101001B: "grantUriPermissions",
+    0x0101001C: "priority",
+    0x0101001D: "launchMode",
+    0x0101001E: "screenOrientation",
+    0x0101001F: "configChanges",
+    0x01010020: "description",
+    0x01010021: "targetPackage",
+    0x01010022: "handleProfiling",
+    0x01010023: "functionalTest",
+    0x01010024: "value",
+    0x01010025: "resource",
+    0x01010026: "mimeType",
+    0x01010027: "scheme",
+    0x01010028: "host",
+    0x01010029: "port",
+    0x0101002A: "path",
+    0x0101002B: "pathPrefix",
+    0x0101002C: "pathPattern",
+    0x0101002D: "action",
+    0x0101002E: "data",
+    0x0101002F: "targetClass",
+    0x01010202: "targetActivity",
+    0x0101020C: "minSdkVersion",
+    0x0101021B: "versionCode",
+    0x0101021C: "versionName",
+    0x01010270: "targetSdkVersion",
+    0x01010271: "maxSdkVersion",
+    0x01010280: "allowBackup",
+    0x01010281: "glEsVersion",
+    0x0101028E: "required",
+    0x010103AF: "supportsRtl",
+    0x010104EA: "extractNativeLibs",
+    0x010104EC: "usesCleartextTraffic",
+    0x01010505: "directBootAware",
+    0x01010527: "networkSecurityConfig",
+    0x0101052C: "roundIcon",
+    0x01010572: "compileSdkVersion",
+    0x01010573: "compileSdkVersionCodename",
+    0x01010599: "foregroundServiceType",
+}
+
 ResChunkHeader = Dict[str, Any]
 ResValue = namedtuple(
     "ResValue", ["namespace", "name", "type", "value", "data"]
@@ -365,6 +440,18 @@ class AxmlReader:
 
         return attributes
 
+    def _get_attribute_name_from_resource_map(self, index: int) -> str | None:
+        """Get the name of an attribute from its resource ID.
+
+        The resource map assigns a resource ID to each of the first strings
+        in the string pool. Subclasses that read the resource map override
+        this method.
+
+        :param index: the index of the attribute name in the string pool
+        :return: the name of the attribute, None if it is unknown
+        """
+        return None
+
     def __convert_tag_to_xml_element(
         self, chunk: ResChunkHeader
     ) -> XMLElement:
@@ -380,6 +467,16 @@ class AxmlReader:
         for raw_attribute in self.get_attributes(chunk):
             attr_namespace = self.get_string(raw_attribute.namespace)
             attr_name = self.get_string(raw_attribute.name)
+
+            if not attr_name:
+                # Obfuscators can remove the name and the namespace of an
+                # attribute. Recover them from the resource ID.
+                resource_name = self._get_attribute_name_from_resource_map(
+                    raw_attribute.name
+                )
+                if resource_name:
+                    attr_name = resource_name
+                    attr_namespace = attr_namespace or ANDROID_NAMESPACE
 
             data_type = raw_attribute.type
             raw_data = raw_attribute.data

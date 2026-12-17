@@ -1,7 +1,10 @@
+import hashlib
 import os
+import struct
 from types import SimpleNamespace
 from typing import Literal, Tuple
 import zipfile
+import zlib
 
 import pytest
 
@@ -166,6 +169,42 @@ class TestApkinfo:
         apkinfo = BaseApkinfo(dex_file)
 
         assert apkinfo.ret_type == "DEX"
+
+    def test_init_with_dex_having_trailing_data(self, dex_file, tmp_path):
+        with open(dex_file, "rb") as file:
+            dex = file.read()
+
+        dex_with_trailing_data = tmp_path / "classes.dex"
+        dex_with_trailing_data.write_bytes(dex + b"\xca\xfe" * 512)
+
+        expected = AndroguardImp(dex_file)
+        apkinfo = AndroguardImp(dex_with_trailing_data)
+
+        assert len(apkinfo.all_methods) == len(expected.all_methods)
+
+    def test_strip_dex_trailing_data(self):
+        body = b"\x70\x00\x00\x00" + b"\x00" * 76
+        signature = hashlib.sha1(body).digest()
+        checksum = zlib.adler32(signature + body)
+        dex = b"dex\n035\x00" + struct.pack("<I", checksum) + signature + body
+
+        assert AndroguardImp._strip_dex_trailing_data(dex) == dex
+        assert AndroguardImp._strip_dex_trailing_data(dex + b"\x01" * 8) == dex
+
+    def test_strip_dex_trailing_data_with_wrong_checksum(self):
+        body = b"\x70\x00\x00\x00" + b"\x00" * 76
+        dex = b"dex\n035\x00" + b"\x00" * 24 + body + b"\x01" * 8
+
+        assert AndroguardImp._strip_dex_trailing_data(dex) == dex
+
+    def test_fix_single_dex_header(self):
+        dex = b"dex\n035\x00" + b"\x00" * 24 + b"\x01" * 80
+
+        fixed = AndroguardImp._fix_single_dex_header(dex)
+
+        (checksum,) = struct.unpack_from("<I", fixed, 0x08)
+        assert fixed[0x0C:0x20] == hashlib.sha1(fixed[0x20:]).digest()
+        assert checksum == zlib.adler32(fixed[0x0C:])
 
     def test_filename(self, apkinfo):
         match apkinfo.ret_type:
