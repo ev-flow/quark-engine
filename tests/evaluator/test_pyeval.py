@@ -1,9 +1,10 @@
 import itertools
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from quark.core.apkinfo import AndroguardImp
+from quark.core.quark import Quark
 from quark.core.struct.registerobject import RegisterObject
 from quark.core.struct.tableobject import TableObject
 from quark.evaluator.pyeval import PyEval
@@ -942,6 +943,65 @@ class TestPyEval:
             == "java.lang.Collection.toArray(an_array)[java.lang.String.toString(some_number)]:(Lcom/google/progress/SMSHelper;, java.lang.String.toString(some_number))"
         )
         assert pyeval.table_obj.getLatestRegValue(6).current_type == "[I"
+
+    # Tests for member fields holding objects
+    @pytest.mark.parametrize("prefix, owner", [("i", ["p5"]), ("s", [])])
+    def test_field_object_keeps_data_flow(self, prefix, owner):
+        params = "Landroid/view/WindowManager$LayoutParams;"
+        field = f"LFxService;->wmParams {params}"
+        first_api = (params, "<init>", "()V")
+        second_api = (
+            "Landroid/view/WindowManager;",
+            "addView",
+            "(Landroid/view/View; Landroid/view/ViewGroup$LayoutParams;)V",
+        )
+        second_pattern = PyEval.get_method_pattern(*second_api)
+        pyeval = PyEval(MagicMock())
+
+        for instruction in (
+            ["new-instance", "v0", params],
+            ["invoke-direct", "v0", PyEval.get_method_pattern(*first_api)],
+            [f"{prefix}put-object", "v0", *owner, field],
+            ["const/4", "v0", "0"],
+            [f"{prefix}get-object", "v1", *owner, field],
+            ["invoke-interface", "v2", "v3", "v1", second_pattern],
+        ):
+            pyeval.eval[instruction[0]](instruction)
+
+        table = pyeval.show_table()
+        assert table[1][-1] is table[0][0]
+        assert any(Quark.findMethodCallPairs(table, first_api, second_api))
+
+    def test_field_object_differs_by_owner_and_field(self):
+        pyeval = PyEval(MagicMock())
+        for reg in ("v0", "v1", "v2", "v3"):
+            pyeval.eval["new-instance"](["new-instance", reg, "LFoo;"])
+        first, second = (pyeval.table_obj.getLatestRegValue(i) for i in (0, 1))
+
+        put, get = pyeval.eval["iput-object"], pyeval.eval["iget-object"]
+        put(["iput-object", "v0", "v2", "LFoo;->a LFoo;"])
+        put(["iput-object", "v1", "v3", "LFoo;->a LFoo;"])
+        put(["iput-object", "v0", "v2", "LFoo;->b LFoo;"])
+        put(["iput-object", "v1", "v2", "LFoo;->b LFoo;"])
+
+        get(["iget-object", "v4", "v2", "LFoo;->a LFoo;"])
+        get(["iget-object", "v5", "v3", "LFoo;->a LFoo;"])
+        get(["iget-object", "v6", "v2", "LFoo;->b LFoo;"])
+
+        table = pyeval.show_table()
+        assert table[4][-1] is first
+        assert table[5][-1] is second
+        assert table[6][-1] is second
+
+    def test_get_unknown_field_object_keeps_register(self):
+        pyeval = PyEval(MagicMock())
+        pyeval.eval["new-instance"](["new-instance", "v0", "LFoo;"])
+
+        for owner in (["v0"], ["p5"], []):
+            opcode = "iget-object" if owner else "sget-object"
+            pyeval.eval[opcode]([opcode, "v0", *owner, "LFoo;->a LFoo;"])
+
+        assert len(pyeval.table_obj.getRegValues(0)) == 1
 
     # Tests for neg-kind and not-kind
     def test_neg_and_not_kind(self, pyeval, neg_not_kind):
