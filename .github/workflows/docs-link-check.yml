@@ -1,0 +1,21 @@
+name: docs-link-check
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+jobs:
+  check-readme-links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install docs deps
+        run: pip install -r docs/requirements.txt
+      - name: Build docs
+        run: sphinx-build docs/source docs/_build/html
+      - name: Check README doc links
+        run: python docs/check_readme_links.py README.md docs/_build/html
