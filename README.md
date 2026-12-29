@@ -93,6 +93,12 @@
   </tr>
   <tr>
       <td><img src="https://github.com/user-attachments/assets/bf0afe49-deac-4c8d-8099-8a431e0fe8c8" width="310"></td>
+      <td><img src="https://github.com/user-attachments/assets/62a9adab-dd1e-407a-a8d0-050140f332e3" width="310"></td>
+      <td><img src="https://github.com/user-attachments/assets/6abd1357-3ee7-406f-b105-07c1f07e35af" width="310"></td>
+  </tr>
+  <tr>
+      <td><img src="https://github.com/user-attachments/assets/9b23a872-bd22-48b8-a50f-0b4e6324b8c8" width="310"></td>
+      <td><img src="https://github.com/user-attachments/assets/f410085e-4dd5-44b9-aa4d-e0d2c9688021" width="310"></td>
   </tr>
 </table>
 
@@ -133,6 +139,10 @@
 | BrasDex     | Brazilian ATS banking malware posing as Android settings and banking apps. | 1. Track device location.<br>2. Inject input through Accessibility actions.<br>3. Hide the app icon from the launcher. | [View](https://quark-engine.readthedocs.io/en/latest/malware_report.html#brasdex-malware-family-analysis-report) |
 | CapraRAT    | Android RAT used by APT36 (Transparent Tribe), delivered through trojanized messaging apps. | 1. Track device location.<br>2. Discover network configuration.<br>3. Gather SMS messages. | [View](https://quark-engine.readthedocs.io/en/latest/malware_report.html#caprarat-malware-family-analysis-report) |
 | FurBall     | Android spyware of the Domestic Kitten (APT-C-50) campaign, built on the KidLogger source code. | 1. Capture audio.<br>2. Track device location.<br>3. Read clipboard data.<br>4. Gather SMS messages. | [View](https://quark-engine.readthedocs.io/en/latest/malware_report.html#furball-malware-family-analysis-report) |
+| Escobar     | Android banking trojan, a variant of AbereBot, spread as repackaged apps. | 1. Control phone calls.<br>2. Gather SMS messages.<br>3. Uninstall applications.<br>4. Access data from the local system. | [View](https://quark-engine.readthedocs.io/en/latest/malware_report.html#escobar-malware-family-analysis-report) |
+| WyrmSpy     | Android surveillanceware attributed to APT41, posing as a system app and loading its surveillance modules after installation. | 1. Capture audio.<br>2. Track device location.<br>3. Run shell commands.<br>4. Exfiltrate data over the C2 channel. | [View](https://quark-engine.readthedocs.io/en/latest/malware_report.html#wyrmspy-malware-family-analysis-report) |
+| Zanubis     | Android banking trojan targeting Peruvian banking apps through Accessibility abuse and overlays. | 1. Inject input through Accessibility actions.<br>2. Discover installed applications.<br>3. Capture the screen.<br>4. Read notifications and SMS messages. | [View](https://quark-engine.readthedocs.io/en/latest/malware_report.html#zanubis-malware-family-analysis-report) |
+| Xbot        | Android trojan that phishes bank and payment credentials and locks the device for ransom. | 1. Gather SMS messages.<br>2. Gather the contact list.<br>3. Request Device Administrator permissions. | [View](https://quark-engine.readthedocs.io/en/latest/malware_report.html#xbot-malware-family-analysis-report) |
 
 ## Quick Start
 
