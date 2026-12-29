@@ -91,6 +91,11 @@ class PyEval:
             self.eval[f"aput{postfix}"] = self.APUT_KIND
             self.eval["aput-wide"] = self.APUT_WIDE_KIND
 
+        # member fields that hold objects
+        for prefix in ("i", "s"):
+            self.eval[f"{prefix}put-object"] = self.PUT_FIELD_OBJECT
+            self.eval[f"{prefix}get-object"] = self.GET_FIELD_OBJECT
+
         # neg-kind and not-kind
         for prefix in ("neg", "not"):
             self.eval[f"{prefix}-int"] = self.NEG_AND_NOT_KIND
@@ -145,6 +150,8 @@ class PyEval:
 
         self.table_obj = TableObject()
         self.ret_stack: list[tuple[ValueNode, str]] = []
+        # Objects stored in member fields, see _get_field_key for the keys.
+        self.field_table: dict[tuple, RegisterObject] = {}
         self.apkinfo = apkinfo
 
     def _invoke(self, instruction, look_up=False, skip_self=False):
@@ -255,6 +262,20 @@ class PyEval:
 
         # Insert the source object to the destination register.
         self.table_obj.insert(dest_reg_idx, src_obj)
+
+    def _get_field_key(self, instruction) -> tuple:
+        """
+        Identify the member field used by an iput, iget, sput or sget
+        instruction.
+
+        :return: (id of the RegisterObject owning the field, field) for an
+        instance field, or (field,) for a static field
+        """
+        owner = (
+            id(self.table_obj.getLatestRegValue(int(reg[1:])))
+            for reg in instruction[2:-1]
+        )
+        return (*owner, instruction[-1])
 
     def _assign_value(self, instruction, value_type=""):
 
@@ -648,6 +669,42 @@ class PyEval:
             )
         except IndexError as e:
             log.exception(f"{e} in {instruction[0]}")
+
+    @logger
+    def PUT_FIELD_OBJECT(self, instruction):
+        """
+        iput-object vx,vy,field
+        sput-object vx,field
+
+        Puts the object reference in vx into a field of the instance in vy, or
+        into a static field.
+        """
+        for reg in instruction[1:-1]:
+            # The registers of method parameters may not be initialized yet.
+            self.table_obj.getOrInsertLatestRegValue(
+                int(reg[1:]), self._generateEmptyRegister
+            )
+
+        self.field_table[self._get_field_key(instruction)] = (
+            self.table_obj.getLatestRegValue(int(instruction[1][1:]))
+        )
+
+    @logger
+    def GET_FIELD_OBJECT(self, instruction):
+        """
+        iget-object vx,vy,field
+        sget-object vx,field
+
+        Reads an object reference from a field into vx. This allows vx to point
+        to the object put into the field earlier in the same method. If there
+        is no such object, vx is left unchanged.
+        """
+        try:
+            field_obj = self.field_table[self._get_field_key(instruction)]
+        except (IndexError, KeyError):
+            return
+
+        self.table_obj.insert(int(instruction[1][1:]), field_obj)
 
     @logger
     def NEG_AND_NOT_KIND(self, instruction):
